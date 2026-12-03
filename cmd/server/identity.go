@@ -233,6 +233,10 @@ func runIdentityServer() error {
 
 	// Services
 	authSvc := service.NewAuthService(issuer, userStore, tokenStore, oauthClientStore, backupMgr, auditStore, cfg.RefreshTokenTTL)
+	if cfg.DebugRefreshLog {
+		authSvc.EnableRefreshDebugLog()
+		log.Printf("DEBUG_REFRESH_LOG on: logging every refresh-token rotation with token suffixes")
+	}
 	userSvc := service.NewUserService(userStore, tokenStore, backupMgr, auditStore, 10)
 	oauthSvc := service.NewOAuthService(authSvc, issuer, oauthClientStore, oauthCodeStore, auditStore, 60*time.Second)
 	deviceSvc := service.NewDeviceFlowService(authSvc, oauthClientStore, deviceAuthStore, claimCodeStore, tokenStore, auditStore, service.DeviceFlowConfig{

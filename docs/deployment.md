@@ -131,5 +131,39 @@ ssh sweeney@garibaldi 'journalctl -u identity --since today --no-pager | grep -E
 #   detail="reason=password_change repeated=23 since=2026-11-24T10:15:22Z" ip="…"
 ```
 
+**A client keeps losing its refresh token family.** Successful refreshes leave
+no record by default, so a refusal cannot be matched to the success that spent
+the token. Turn on the refresh debug log while chasing it:
+
+```bash
+./deploy/refresh-debug.sh status sweeney@garibaldi   # read-only
+./deploy/refresh-debug.sh --check on sweeney@garibaldi
+./deploy/refresh-debug.sh on sweeney@garibaldi       # restarts identity
+./deploy/refresh-debug.sh off sweeney@garibaldi
+```
+
+The script writes a *runtime* systemd drop-in setting `DEBUG_REFRESH_LOG`, so
+`/etc/identity/env` is untouched and a reboot turns it off. With it on, every
+rotation and every refused reuse logs one line quoting the last six characters
+of the refresh tokens involved: enough to tell tokens apart, far too little to
+redeem one (a token is 43 characters).
+
+```bash
+ssh sweeney@garibaldi 'journalctl -u identity --since today --no-pager | grep "auth: refresh "'
+# auth: refresh ok user="sweeney" client="muse" family="…" via=oauth
+#   presented="…AbC123" issued="…xY9_q2" presented_age=192h ip="…" ua="…"
+# auth: refresh refused user="sweeney" client="muse" family="…" via=oauth
+#   presented="…AbC123" reason=rotated ip="…" ua="…"
+```
+
+Match a refused `presented` against earlier `issued` values:
+
+- the same suffix refused within a second of the success that spent it means
+  two refreshes raced (the client should let one refresh run per token);
+- refused minutes or days later means a retry or a stale copy (the client did
+  not keep the token it was issued);
+- `presented_age` says how long the client held a token before spending it;
+- `via=api` is `/api/v1/auth/refresh`, `via=oauth` is `/oauth/token`.
+
 The `auth_events` table holds the same records with the client always set. It
 is owned by the `identity` user, so querying it needs sudo on the host.

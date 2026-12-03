@@ -62,6 +62,12 @@ type Config struct {
 	// Rate limiting
 	RateLimitDisabled bool
 
+	// DebugRefreshLog writes one journal line per refresh-token rotation and
+	// per refused reuse, quoting the last six characters of the tokens
+	// involved, so a refusal can be matched to the success that spent the
+	// token. Off by default; set DEBUG_REFRESH_LOG=1 while chasing a client.
+	DebugRefreshLog bool
+
 	// RateLimitAllowlist: IPs/CIDRs that bypass rate limiting entirely
 	RateLimitAllowlist []*net.IPNet
 
@@ -176,6 +182,10 @@ func Load() (*Config, error) {
 				cfg.CORSOrigins = append(cfg.CORSOrigins, o)
 			}
 		}
+	}
+
+	if v := os.Getenv("DEBUG_REFRESH_LOG"); v == "1" || v == "true" {
+		cfg.DebugRefreshLog = true
 	}
 
 	// RATE_LIMIT_DISABLED: disable rate limiting (useful for dev/testing)
