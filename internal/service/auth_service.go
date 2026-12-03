@@ -48,6 +48,9 @@ type AuthService struct {
 	// keeps being presented; now is its clock.
 	reuse *reuseLimiter
 	now   func() time.Time
+
+	// debugf, when set, receives the refresh debug lines (DEBUG_REFRESH_LOG).
+	debugf func(format string, args ...any)
 }
 
 // Revoked-token reuse throttling: one full record per family, then at most one
@@ -466,6 +469,10 @@ func (s *AuthService) refresh(rawRefreshToken, adoptClientID string, unauthentic
 
 	// Atomically: read old token, check not revoked, revoke it, insert new token.
 	oldTok, err := s.tokens.RotateToken(tokenHash, newTok)
+	via := "oauth"
+	if unauthenticated {
+		via = "api"
+	}
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil, ErrInvalidRefreshToken
 	}
@@ -474,6 +481,7 @@ func (s *AuthService) refresh(rawRefreshToken, adoptClientID string, unauthentic
 		return nil, ErrRefreshTokenExpired
 	}
 	if errors.Is(err, domain.ErrTokenAlreadyRevoked) {
+		s.debugRefreshRefused(rawRefreshToken, oldTok, via, meta)
 		s.recordRevokedReuse(oldTok, meta)
 		// The family is revoked whatever the reason: harmless when it is
 		// already dead, and the safe default when it is not.
@@ -531,12 +539,71 @@ func (s *AuthService) refresh(rawRefreshToken, adoptClientID string, unauthentic
 		return nil, fmt.Errorf("mint access token: %w", err)
 	}
 
+	s.debugRefreshOK(rawRefreshToken, rawRefresh, oldTok, user.Username, via, meta)
+
 	return &LoginResult{
 		AccessToken:  accessToken,
 		TokenType:    "Bearer",
 		ExpiresIn:    900,
 		RefreshToken: rawRefresh,
 	}, nil
+}
+
+// EnableRefreshDebugLog turns on the DEBUG_REFRESH_LOG journal lines.
+func (s *AuthService) EnableRefreshDebugLog() { s.debugf = log.Printf }
+
+// debugRefreshOK records a completed rotation: the token spent and the one
+// issued in its place, so a later refusal of either can be traced back here.
+func (s *AuthService) debugRefreshOK(presented, issued string, oldTok *domain.RefreshToken, username, via string, meta RequestMeta) {
+	if s.debugf == nil {
+		return
+	}
+	s.debugf("auth: refresh ok user=%q client=%q family=%q via=%s presented=%q issued=%q presented_age=%s ip=%q ua=%q",
+		username, oldTok.ClientID, oldTok.FamilyID, via,
+		tokenSuffix(presented), tokenSuffix(issued),
+		formatAge(s.now().Sub(oldTok.IssuedAt)), meta.IP, meta.userAgent())
+}
+
+// formatAge renders how long a token was held in its largest whole unit:
+// 30s, 4m, 192h. A clock step backwards reads as 0s.
+func formatAge(d time.Duration) string {
+	switch {
+	case d < 0:
+		return "0s"
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d/time.Second))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	default:
+		return fmt.Sprintf("%dh", int(d/time.Hour))
+	}
+}
+
+// debugRefreshRefused records a refused reuse with the suffix of the token
+// presented, which is the `issued` suffix of the success that handed it out.
+func (s *AuthService) debugRefreshRefused(presented string, oldTok *domain.RefreshToken, via string, meta RequestMeta) {
+	if s.debugf == nil || oldTok == nil {
+		return
+	}
+	reason := string(oldTok.RevokedReason)
+	if reason == "" {
+		reason = "unknown"
+	}
+	s.debugf("auth: refresh refused user=%q client=%q family=%q via=%s presented=%q reason=%s ip=%q ua=%q",
+		s.lookupUsername(oldTok.UserID), oldTok.ClientID, oldTok.FamilyID, via,
+		tokenSuffix(presented), reason, meta.IP, meta.userAgent())
+}
+
+// tokenSuffixLen is how much of a refresh token the debug log quotes: enough
+// to tell tokens apart, far too little to redeem one (a token is 43 base64
+// characters).
+const tokenSuffixLen = 6
+
+func tokenSuffix(raw string) string {
+	if len(raw) < 2*tokenSuffixLen {
+		return "…"
+	}
+	return "…" + raw[len(raw)-tokenSuffixLen:]
 }
 
 // Logout revokes a specific refresh token, or all tokens for the user if

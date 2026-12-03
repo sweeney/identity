@@ -257,3 +257,17 @@ func TestLoad_RateLimitAllowlist_Invalid(t *testing.T) {
 func TestIPAllowed_EmptyList(t *testing.T) {
 	assert.False(t, config.IPAllowed(nil, "1.2.3.4"))
 }
+
+func TestLoad_DebugRefreshLog(t *testing.T) {
+	for _, tc := range []struct {
+		val  string
+		want bool
+	}{{"", false}, {"0", false}, {"1", true}, {"true", true}, {"yes", false}} {
+		t.Run("value="+tc.val, func(t *testing.T) {
+			t.Setenv("DEBUG_REFRESH_LOG", tc.val)
+			cfg, err := config.Load()
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, cfg.DebugRefreshLog)
+		})
+	}
+}
