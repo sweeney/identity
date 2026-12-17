@@ -387,6 +387,18 @@ func (v *JWKSVerifier) keyForKid(ctx context.Context, kid string) (*ecdsa.Public
 		v.kidMisses.Add(1)
 	}
 	if !have && throttled {
+		// The throttle exists to stop a kid-miss storm from hammering the
+		// endpoint. When the last fetch succeeded and the cached set is still
+		// fresh, the kid is already known to be absent: that is a verdict on
+		// the token, not an outage. Report ErrKeysUnavailable only when the
+		// throttle follows a failed fetch.
+		v.mu.RLock()
+		lastErr := v.lastFetchErr
+		fetchedAt := v.fetchedAt
+		v.mu.RUnlock()
+		if lastErr == "" && !fetchedAt.IsZero() && time.Since(fetchedAt) <= v.cacheTTL {
+			return nil, fmt.Errorf("unknown kid %q (refetch throttled, cached keys fresh)", kid)
+		}
 		return nil, fmt.Errorf("%w: unknown kid %q (refetch throttled)", ErrKeysUnavailable, kid)
 	}
 
